@@ -1,0 +1,13 @@
+{
+  "name": "mds-obs-studio",
+  "version": "1.0.0",
+  "description": "Centrální OBS pro týmový projekt MDS: příjem řečníků přes SRT, scény, lišta InfoBar a obs-websocket",
+  "type": "module",
+  "scripts": {
+    "setup": "node setup-obs.js",
+    "stav": "node stav-obs.js"
+  },
+  "dependencies": {
+    "obs-websocket-js": "^5.0.6"
+  }
+}
