@@ -113,6 +113,41 @@ ffmpeg -re -i video.mp4 -c:v libx264 -preset veryfast -tune zerolatency -b:v 250
 - OBS posílá program přes RTMP na adresu a stream key od Árona. Výchozí je `rtmp://127.0.0.1/program`, klíč `stream` (nginx na stejném PC). Jinou adresu nastaví `node setup-obs.js HESLO --rtmp ... --key ...`.
 - Výstup je 1920×1080, 30 fps, H.264 cca 6000 kb/s + AAC.
 
+## Režisérské rozhraní
+
+### Sestavení
+ 
+```bash
+cd director
+npm install
+```
+ 
+Složka `director/` leží vedle `names.js`, protože backend sdílí názvy scén se skripty (`../names.js`).
+ 
+### Konfigurace (`.env`)
+ 
+| Proměnná | Význam | Výchozí |
+|---|---|---|
+| `OBS_PASSWORD` | heslo k obs-websocket (povinné) | – |
+| `OBS_URL` | adresa WebSocket serveru OBS | `ws://127.0.0.1:4455` |
+| `PORT` | port webového rozhraní | `3000` |
+| `PUBLIC_HOST` | adresa studia, kterou uvidí řečníci v pokynech | první IPv4 adresa PC |
+| `HLS_URL` | adresa HLS výstupu z nginx; zapne Video.js přehrávač | prázdné (přehrávač skrytý) |
+| `WATCHDOG_SEC` | po kolika sekundách bez pohybu obrazu se přepne na INFO | `15` |
+ 
+### Spuštění
+ 
+1. Zapni OBS a ověř, že WebSocket server běží.
+2. Spusť backend:
+```bash
+npm start
+```
+3. Otevři `http://localhost:3000`.
+ 
+Když OBS neběží nebo se odpojí, backend se k němu každé 3 s znovu připojuje a v záhlaví stránky svítí „OBS nedostupné“. Po obnovení spojení se stav načte sám.
+ 
+Firewall studia musí pouštět TCP na port rozhraní (3000) a UDP na porty řečníků (10000 + číslo řečníka, tedy 10001, 10002, …).
+
 ## Na obhajobu stručně
 
 - **SRT** (Secure Reliable Transport) běží nad UDP, ztracené pakety si vyžádá znovu (ARQ) a vyrovnává kolísání sítě latencí 200 ms.
