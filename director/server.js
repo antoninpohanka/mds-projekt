@@ -1,4 +1,3 @@
-// server.js – backend režijního rozhraní. Jako jediný mluví s OBS, prohlížeč komunikuje jen s tímto serverem.
 import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'node:http';
@@ -13,13 +12,11 @@ import { NAMES, BASE_PORT } from '../names.js';
 const OBS_URL = process.env.OBS_URL || 'ws://127.0.0.1:4455';
 const OBS_PASSWORD = process.env.OBS_PASSWORD;
 const PORT = Number(process.env.PORT || 3000);
-// HLS pro náhled v režii. Výchozí je relativní adresa, kterou servíruje přímo tento server
-// ze složky nginx (viz /hls níže), takže prohlížeč nemusí věřit self-signed certifikátu nginx.
 const HLS_URL = process.env.HLS_URL ?? '/hls/stream.m3u8';
 const HLS_DIR = process.env.HLS_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', 'nginx', 'temp', 'tmp_hls');
 const WATCHDOG_MS = Number(process.env.WATCHDOG_SEC || 15) * 1000;
-const POLL_MS = 1500;            // odstup snímků (stejně jako stav-obs.js)
-const FLOW_GRACE_MS = 4000;      // po tuto dobu od poslední změny snímku se obraz ještě považuje za živý
+const POLL_MS = 1500;
+const FLOW_GRACE_MS = 4000;
 const MAX_SPEAKERS = 10;
 const SRT_LATENCY_US = 200000;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -29,13 +26,11 @@ if (!OBS_PASSWORD) { console.error('Chybí OBS_PASSWORD v souboru .env'); proces
 const obs = new OBSWebSocket();
 let connected = false;
 let program = '', streaming = false, barText = '', scenes = [], inputs = [];
-const speakers = new Map();      // id -> { id, port, passphrase, flow, lastChange, lastSnap }
+const speakers = new Map();
 let lastPreviews = {};
 
 const log = (...a) => console.log(new Date().toLocaleTimeString('cs-CZ'), ...a);
 const speakerScene = id => NAMES.speakerScene(id);
-
-// ---------- stav a komunikace s prohlížeči ----------
 
 function publicState() {
   return {
@@ -64,13 +59,12 @@ wss.on('connection', ws => {
   ws.send(JSON.stringify({ type: 'previews', previews: lastPreviews }));
 });
 
-// ---------- OBS ----------
-
 async function refresh() {
   if (!connected) return;
   const sl = await obs.call('GetSceneList');
   program = sl.currentProgramSceneName;
-  scenes = sl.scenes.map(s => s.sceneName).reverse();   // OBS vrací od poslední
+  // pořadí scén z OBS je obrácené
+  scenes = sl.scenes.map(s => s.sceneName).reverse();
   inputs = (await obs.call('GetInputList')).inputs.map(i => ({ name: i.inputName, kind: i.inputKind }));
   streaming = (await obs.call('GetStreamStatus')).outputActive;
   try {
@@ -87,7 +81,7 @@ async function refresh() {
       const u = new URL(inputSettings.input);
       sp.port = Number(u.port);
       sp.passphrase = u.searchParams.get('passphrase');
-    } catch { /* scéna bez zdroje – zobrazí se, ale bez pokynů */ }
+    } catch { /* scéna bez SRT zdroje */ }
     speakers.set(id, sp);
   }
   broadcastState();
@@ -130,7 +124,7 @@ async function shot(sourceName, format, width, height) {
   return imageData;
 }
 
-// Jedna smyčka dělá náhledy pro režii i hlídač výpadku (porovnává snímky SRT_<id>).
+// kontrola toku obrazu porovnáním snímků + generování náhledů pro klienty
 async function pollLoop() {
   try {
     if (connected) {
@@ -155,7 +149,7 @@ async function pollLoop() {
           await obs.call('SetCurrentProgramScene', { sceneName: NAMES.infoScene }).catch(() => {});
         }
         if (withPreviews) {
-          try { previews[scene] = await shot(scene, 'jpg', 480, 270); } catch { /* scéna zrovna mizí */ }
+          try { previews[scene] = await shot(scene, 'jpg', 480, 270); } catch { }
         }
       }
       if (withPreviews && program) {
@@ -171,8 +165,6 @@ async function pollLoop() {
     setTimeout(pollLoop, POLL_MS);
   }
 }
-
-// ---------- řečníci ----------
 
 function localIp() {
   for (const list of Object.values(networkInterfaces())) {
@@ -209,7 +201,7 @@ async function createSpeaker() {
   const sceneName = speakerScene(id), inputName = NAMES.speakerInput(id);
   const { baseWidth: W, baseHeight: H } = await obs.call('GetVideoSettings');
   const port = BASE_PORT + id;
-  const passphrase = randomBytes(12).toString('hex');   // 24 znaků, SRT chce 10–79
+  const passphrase = randomBytes(12).toString('hex');
   const inputSettings = {
     is_local_file: false,
     input: srtUrl('0.0.0.0', port, passphrase, 'listener'),
@@ -228,7 +220,7 @@ async function createSpeaker() {
   try {
     let sceneItemId;
     if (inputs.some(i => i.name === inputName)) {
-      // zdroj zbyl po smazané scéně, použije se znovu s novým heslem
+      // zdroj zbyl po smazané scéně, znovupoužijeme ho s novým heslem
       await obs.call('SetInputSettings', { inputName, inputSettings, overlay: true });
       ({ sceneItemId } = await obs.call('CreateSceneItem', { sceneName, sourceName: inputName }));
     } else {
@@ -263,12 +255,10 @@ async function deleteSpeaker(id) {
   log(`Smazán řečník ${id}`);
 }
 
-// ---------- HTTP API ----------
-
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(join(HERE, 'public')));
 
-// HLS segmenty a playlisty z nginx (běží na stejném PC) pro náhled „Výstup pro diváky“
+// segmenty HLS servírujeme přímo odsud, aby v náhledu nevadil self-signed certifikát nginxu
 app.use('/hls', express.static(HLS_DIR, {
   etag: false,
   setHeaders: (res, path) => {

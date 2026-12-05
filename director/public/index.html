@@ -12,7 +12,8 @@
   .card { background: #1d222a; border-color: #2b323d; }
   .onair { border: 2px solid var(--onair) !important; box-shadow: 0 0 0 3px rgba(229,72,77,.25); }
   .ratio img, .ratio .video-js { width: 100%; height: 100%; object-fit: contain; background: #000; }
-  .ratio > .video-js { position: absolute; inset: 0; }   /* jinak má přehrávač výšku 0 (video-js.css přebije Bootstrap) */
+  /* video.js jinak přebije bootstrap .ratio a má výšku 0 */
+  .ratio > .video-js { position: absolute; inset: 0; }
   .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #6c757d; margin-right: .4rem; }
   .dot.ok { background: var(--live); } .dot.bad { background: var(--onair); }
   code, pre { font-size: .8rem; }
@@ -34,7 +35,6 @@
 <main class="container-xl pb-5">
   <div id="alerts" class="position-fixed top-0 end-0 p-3" style="z-index:2000"></div>
 
-  <!-- Program -->
   <section class="row g-3 mb-4">
     <div class="col-lg-6">
       <div class="card"><div class="card-body">
@@ -63,7 +63,6 @@
     </div>
   </section>
 
-  <!-- Řečníci -->
   <section class="mb-4">
     <div class="d-flex justify-content-between align-items-center mb-2">
       <h2 class="h5 mb-0">Řečníci</h2>
@@ -73,7 +72,6 @@
     <p id="noSpeakers" class="text-secondary d-none">Zatím žádný řečník. Nového řečníka přidá tlačítko Přidat řečníka.</p>
   </section>
 
-  <!-- Zdroje -->
   <section>
     <h2 class="h5">Scény a zdroje v OBS</h2>
     <div class="row g-3">
@@ -87,7 +85,6 @@
   </section>
 </main>
 
-<!-- Pokyny pro řečníka -->
 <div class="modal fade" id="instrModal" tabindex="-1" aria-labelledby="instrTitle" aria-hidden="true">
   <div class="modal-dialog modal-lg"><div class="modal-content">
     <div class="modal-header"><h2 class="modal-title h5" id="instrTitle">Pokyny pro řečníka</h2>

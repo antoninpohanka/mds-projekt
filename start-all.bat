@@ -1,5 +1,4 @@
 @echo off
-rem MDS Live: spusti nginx, prevod do 3 kvalit a rezii.
 cd /d "%~dp0"
 
 where node >nul 2>&1 || (echo Chybi Node.js. Je potreba nainstalovat Node.js LTS. & pause & exit /b 1)
@@ -15,7 +14,7 @@ if not exist director\.env (
 
 start "MDS nginx" /D "%~dp0nginx" NGINX.exe
 start "MDS prevod" cmd /k node "%~dp0nginx\transcode.js"
-rem node primo (ne npm start), aby se dal proces najit a zastavit podle cesty
+rem poustime node naprimo misto npm start, aby sel proces v stop-all.bat najit podle cesty
 start "MDS rezie" /D "%~dp0director" cmd /k node "%~dp0director\server.js"
 
 timeout /t 3 /nobreak >nul

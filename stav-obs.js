@@ -1,20 +1,4 @@
-// stav-obs.js – rychlá kontrola centrálního OBS (bez backendu)
-//
-// Použití (v kořenové složce projektu):
-//   node stav-obs.js HESLO                      -> vypíše stav
-//   node stav-obs.js HESLO --text "Nový text"   -> změní text lišty InfoBar
-//   node stav-obs.js HESLO --scene SRC_2        -> přepne program na scénu SRC_2
-//
-// Vypíše, která scéna je ve vysílání, jestli OBS streamuje, text lišty
-// a u každého řečníka, jestli k němu právě teče obraz přes SRT.
-//
-// Jak se pozná, že obraz teče: stav mediálního zdroje nestačí. Když řečník
-// přestane vysílat, SRT příjem v OBS dál čeká na data a OBS hlásí „playing“.
-// Proto skript od každého řečníka vezme dva malé snímky ~1,5 s po sobě.
-// Když se liší, obraz se hýbe (živá kamera má vždy aspoň šum). Když jsou
-// stejné, nic nepřichází (černo nebo zamrzlý obraz).
-// V malém dělá totéž co hlídač výpadku v režii (director/server.js), takže se hodí
-// k ověření, že websocket, názvy i SRT fungují.
+// kontrola stavu OBS a SRT vstupů z příkazové řádky
 
 import OBSWebSocket from 'obs-websocket-js';
 import { parseArgs } from 'node:util';
@@ -27,18 +11,17 @@ const { values: opts, positionals } = parseArgs({
 const PASSWORD = positionals[0] || process.env.OBS_PASSWORD;
 const OBS_URL = process.env.OBS_URL || 'ws://127.0.0.1:4455';
 
-// Stavy mediálního zdroje, kdy řečník určitě není připojený
 const MEDIA_STATE_DOWN = {
   OBS_MEDIA_STATE_NONE: 'čeká na řečníka',
   OBS_MEDIA_STATE_STOPPED: 'čeká na řečníka',
   OBS_MEDIA_STATE_ENDED: 'spojení skončilo (výpadek)',
   OBS_MEDIA_STATE_ERROR: 'chyba',
 };
-const SAMPLE_GAP_MS = 1500; // odstup dvou snímků
+const SAMPLE_GAP_MS = 1500;
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// Malý snímek zdroje (160×90, PNG je bezztrátové, takže stejný obraz = stejný text)
+// u odpojeného SRT OBS často dál hlásí playing, takže porovnáváme dva malé png snímky po sobě
 async function snapshot(sourceName) {
   const { imageData } = await obs.call('GetSourceScreenshot', {
     sourceName, imageFormat: 'png', imageWidth: 160, imageHeight: 90,
@@ -78,13 +61,11 @@ async function main() {
   console.log(`Výstup RTMP: ${outputActive ? 'VYSÍLÁ' : 'nevysílá'} -> ${svc?.server}/${svc?.key}`);
   console.log(`Text lišty:  ${bar.text}`);
 
-  // Scény řečníků se poznají podle názvu SRC_<číslo>.
   const speakerScenes = scenes
     .map(s => s.sceneName)
     .filter(n => /^SRC_\d+$/.test(n))
     .sort((a, b) => Number(a.slice(4)) - Number(b.slice(4)));
 
-  // 1. Pro každého řečníka port, stav zdroje a první snímek
   const rows = [];
   for (const sceneName of speakerScenes) {
     const id = Number(sceneName.slice(4));
@@ -102,7 +83,6 @@ async function main() {
     rows.push(row);
   }
 
-  // 2. Chvíli počkat a vzít druhý snímek; když se liší, obraz teče
   if (rows.some(r => r.first)) await sleep(SAMPLE_GAP_MS);
   console.log('\nŘečníci:');
   for (const r of rows) {

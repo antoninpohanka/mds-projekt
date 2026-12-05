@@ -3,8 +3,6 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 
 let state = null, previews = {}, lastKey = '', player = null;
 
-// ---------- pomocné ----------
-
 async function api(method, url, body) {
   const r = await fetch(url, {
     method, headers: { 'Content-Type': 'application/json' },
@@ -35,8 +33,6 @@ function applyPreviews() {
     if (p) img.src = p;
   });
 }
-
-// ---------- vykreslení ----------
 
 function speakerCard(s) {
   const [color, label] = s.flow === null ? ['secondary', 'ověřuje se…']
@@ -80,7 +76,7 @@ function render() {
     watchHls(s.hlsUrl);
   }
 
-  // Seznamy se přestaví jen při změně, aby náhledy neblikaly.
+  // překreslíme jen při změně stavu, aby náhledy neblikaly
   const key = JSON.stringify([s.speakers, s.scenes, s.inputs, s.program]);
   if (key === lastKey) return;
   lastKey = key;
@@ -98,9 +94,7 @@ function render() {
   applyPreviews();
 }
 
-// Náhled HLS: když stream při otevření režie ještě neběží, po výpadku nebo po novém
-// spuštění vysílání přehrávač skončí chybou nebo zamrzne. Každých 8 s se proto kontroluje,
-// jestli se hýbe, a když ne, načte se stream znovu.
+// když se HLS přehrávač zasekne nebo spadne po výpadku, zkusí stream načíst znovu
 function watchHls(url) {
   let lastTime = -1;
   setInterval(() => {
@@ -113,8 +107,6 @@ function watchHls(url) {
     lastTime = t;
   }, 8000);
 }
-
-// ---------- pokyny ----------
 
 function showInstructions(i) {
   $('#instrTitle').textContent = `Pokyny pro řečníka ${i.id}`;
@@ -132,8 +124,6 @@ function showInstructions(i) {
     <p class="small text-secondary mt-3 mb-0">Klíč je tajný a předává se pouze tomuto řečníkovi. Řečník na stejném PC použije místo adresy studia 127.0.0.1.</p>`;
   bootstrap.Modal.getOrCreateInstance('#instrModal').show();
 }
-
-// ---------- události ----------
 
 document.addEventListener('click', e => {
   const copy = e.target.closest('[data-copy]');
@@ -161,8 +151,6 @@ $('#barSave').addEventListener('click', () => run(async () => {
   toast('Text lišty změněn', 'success');
 }));
 $('#barText').addEventListener('keydown', e => { if (e.key === 'Enter') $('#barSave').click(); });
-
-// ---------- WebSocket na backend ----------
 
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);

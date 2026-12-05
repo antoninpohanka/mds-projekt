@@ -9,7 +9,8 @@
 <style>
   body { background: #101318; }
   .video-js { background: #000; }
-  .ratio > .video-js { position: absolute; inset: 0; }   /* video.js jinak přebije Bootstrap a přehrávač má výšku 0 */
+  /* video.js jinak přebije bootstrap .ratio a má výšku 0 */
+  .ratio > .video-js { position: absolute; inset: 0; }
   .waiting { min-height: 40vh; }
   .spinner-grow { width: 1rem; height: 1rem; }
 </style>
@@ -23,14 +24,12 @@
 </nav>
 
 <main class="container-lg pb-4">
-  <!-- Zobrazí se, dokud HLS stream neběží -->
   <section id="waiting" class="waiting d-flex flex-column align-items-center justify-content-center text-center border border-secondary-subtle rounded-3 p-4">
     <div class="spinner-grow text-danger mb-3" role="status" aria-hidden="true"></div>
     <h1 class="h4">Čekáme na zahájení vysílání</h1>
     <p class="text-secondary mb-0">Přehrávač se zobrazí sám, jakmile vysílání začne. Stránku není potřeba obnovovat.</p>
   </section>
 
-  <!-- Přehrávač, zobrazí se při aktivním streamu -->
   <section id="live" class="d-none">
     <div class="ratio ratio-16x9 mb-3">
       <video id="player" class="video-js vjs-big-play-centered vjs-fill" controls playsinline></video>
@@ -47,18 +46,16 @@
   </section>
 </main>
 
-<script src="vendor/video.min.js"></script>   <!-- Video.js 8.16.1 lokálně, funguje i bez internetu -->
+<script src="vendor/video.min.js"></script>
 <script>
-// Název streamu = stream key z OBS. nginx z něj dělá master playlist /hls/<klíč>.m3u8
 const MASTER = '/hls/stream.m3u8';
-const CHECK_MS = 3000;      // interval kontroly, jestli stream běží
-const STALE_MS = 10000;     // playlist starší než tohle znamená, že vysílání skončilo
+const CHECK_MS = 3000;
+const STALE_MS = 10000;
 
 const $ = s => document.querySelector(s);
 let player = null, live = false, misses = 0;
 
-// Stream běží, když existuje master playlist a jeho první varianta se v posledních 10 s změnila.
-// (nginx po konci vysílání nechá playlisty ještě chvíli ležet, proto nestačí jen 200 OK.)
+// nestačí jen 200 OK, nginx nechává starý playlist chvíli ležet, takže kontrolujeme Last-Modified
 async function isLive() {
   try {
     const m = await fetch(MASTER, { cache: 'no-store' });
@@ -80,8 +77,6 @@ function setBadge(on) {
   $('#badge').textContent = on ? 'ŽIVĚ' : 'čekáme';
 }
 
-// ---------- výběr kvality ----------
-
 function fillQualities() {
   const levels = player.qualityLevels();
   const select = $('#quality');
@@ -89,7 +84,8 @@ function fillQualities() {
     .filter(Boolean).sort((a, b) => b - a);
   select.innerHTML = '<option value="auto">Automaticky</option>' +
     heights.map(h => `<option value="${h}">${h}p</option>`).join('');
-  select.disabled = heights.length === 0;   // např. Safari na iPhonu hraje HLS nativně a varianty neukáže
+  // u nativního HLS (třeba safari na iOS) qualityLevels nevrací varianty
+  select.disabled = heights.length === 0;
 }
 
 function applyQuality(value) {
@@ -106,8 +102,6 @@ function showCurrent() {
   $('#current').textContent = cur && cur.height ? `${auto ? 'automaticky, teď ' : ''}${cur.height}p` : '';
 }
 
-// ---------- přepínání čekání / přehrávač ----------
-
 function startPlayer() {
   $('#waiting').classList.add('d-none');
   $('#live').classList.remove('d-none');
@@ -123,7 +117,7 @@ function startPlayer() {
     $('#quality').addEventListener('change', e => { applyQuality(e.target.value); showCurrent(); });
   }
   player.src({ src: MASTER + '?t=' + Date.now(), type: 'application/x-mpegURL' });
-  player.play()?.catch(() => {});   // prohlížeč může autoplay se zvukem zakázat, pak stačí kliknout
+  player.play()?.catch(() => {});
 }
 
 function stopPlayer() {
@@ -143,7 +137,8 @@ async function check() {
   const on = await isLive();
   if (on) misses = 0; else misses++;
   if (on && !live) { live = true; startPlayer(); }
-  if (!on && live && misses >= 2) { live = false; stopPlayer(); }   // až 2 neúspěchy po sobě, aby jeden opožděný dotaz nic nepřerušil
+  // až po dvou neúspěších, aby jeden výpadek dotazu neshodil přehrávač
+  if (!on && live && misses >= 2) { live = false; stopPlayer(); }
   setTimeout(check, CHECK_MS);
 }
 check();

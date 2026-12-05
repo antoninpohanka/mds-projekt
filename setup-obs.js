@@ -1,11 +1,4 @@
-// setup-obs.js – jednorázová příprava centrálního OBS
-//
-// Použití (v kořenové složce projektu, OBS musí běžet se zapnutým WebSocket serverem):
-//   node setup-obs.js HESLO [POČET_ŘEČNÍKŮ] [--host IP] [--rtmp URL] [--key KLÍČ]
-//
-// Nastaví plátno 1920×1080 při 30 fps, adresu RTMP streamu, scény INFO a SRC_1 … SRC_N,
-// lištu InfoBar a SRT zdroje řečníků. Pokyny pro řečníky uloží do speakers.json.
-// Opakované spuštění existující scény přeskočí a ve scéně INFO jen opraví cestu k obrázku.
+// jednorázové nastavení scén a zdrojů v OBS přes websocket
 
 import OBSWebSocket from 'obs-websocket-js';
 import { randomBytes } from 'node:crypto';
@@ -15,8 +8,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { NAMES, BASE_PORT } from './names.js';
-
-// ---------- nastavení ----------
 
 const { values: opts, positionals } = parseArgs({
   allowPositionals: true,
@@ -35,15 +26,15 @@ const INFOGRAFIKA = join(HERE, 'infografika.png');
 const SPEAKERS_FILE = join(HERE, 'speakers.json');
 
 
-const DEFAULT_RTMP = 'rtmp://127.0.0.1/input'; // aplikace `input` v nginx/conf/nginx.conf (nginx na stejném PC)
+const DEFAULT_RTMP = 'rtmp://127.0.0.1/input';
 const DEFAULT_KEY = 'stream';
-const SRT_LATENCY_US = 200000;  // 200 ms (OBS/FFmpeg ji chce v mikrosekundách)
-const BAR_HEIGHT = 100;         // výška lišty v pixelech
+const SRT_LATENCY_US = 200000;
+const BAR_HEIGHT = 100;
 const BAR_DEFAULT_TEXT = 'MDS Live · Jak video putuje k divákovi';
 
-// Barvy v OBS se zapisují jako 0xAABBGGRR (průhlednost, modrá, zelená, červená)
-const COLOR_BACKGROUND = 0xFF3C1E14; // tmavě modrá
-const COLOR_BAR = 0xD9000000;        // černá, z 85 % neprůhledná
+// barvy v OBS jsou ve formátu 0xAABBGGRR
+const COLOR_BACKGROUND = 0xFF3C1E14;
+const COLOR_BAR = 0xD9000000;
 const COLOR_WHITE = 0xFFFFFFFF;
 
 const obs = new OBSWebSocket();
@@ -51,13 +42,12 @@ let TEXT_KIND, COLOR_KIND, W, H;
 const sceneNames = new Set();
 const inputNames = new Set();
 
-// ---------- pomocné funkce ----------
-
 function textSettings(text, size) {
   const font = { face: 'Arial', size, style: 'Regular', flags: 0 };
+  // gdiplus na windows má jiné parametry než ft2 na linuxu/macu
   return TEXT_KIND.startsWith('text_gdiplus')
-    ? { text, font, color: COLOR_WHITE, valign: 'center' }      // Windows
-    : { text, font, color1: COLOR_WHITE, color2: COLOR_WHITE }; // macOS / Linux
+    ? { text, font, color: COLOR_WHITE, valign: 'center' }
+    : { text, font, color1: COLOR_WHITE, color2: COLOR_WHITE };
 }
 
 function srtListenUrl(port, passphrase) {
@@ -79,7 +69,6 @@ function localIp() {
   return '<IP_STUDIA>';
 }
 
-// Vytvoří scénu. Když už existuje, vrátí false a nic nedělá.
 async function createScene(name) {
   if (sceneNames.has(name)) {
     console.log(`  - scéna ${name} už existuje, přeskočeno`);
@@ -91,7 +80,6 @@ async function createScene(name) {
   return true;
 }
 
-// Přidá do scény nový zdroj (nebo už existující zdroj stejného jména) a nastaví mu polohu.
 async function addSource(sceneName, inputName, inputKind, inputSettings, transform) {
   let sceneItemId;
   if (inputNames.has(inputName)) {
@@ -108,19 +96,16 @@ async function addSource(sceneName, inputName, inputKind, inputSettings, transfo
   return sceneItemId;
 }
 
-// Vloží jednu scénu do druhé (tak se lišta dostane do všech scén).
 async function addNestedScene(sceneName, nestedSceneName) {
   await obs.call('CreateSceneItem', { sceneName, sourceName: nestedSceneName });
 }
 
-// Pokyny pro jednoho řečníka (adresa do OBS a testovací příkaz FFmpeg).
 function speakerInfo(id, port, passphrase, host) {
   return {
     id, port, passphrase,
     scene: NAMES.speakerScene(id),
     input: NAMES.speakerInput(id),
     obsServer: srtCallerUrl(host, port, passphrase),
-    // Testovací řečník bez kamery: každý má jinou barvu obrazce a jiný tón.
     ffmpegTest:
       `ffmpeg -re -f lavfi -i "testsrc2=size=1280x720:rate=30,hue=h=${(id * 100) % 360}" ` +
       `-f lavfi -i sine=frequency=${300 + id * 110}:sample_rate=48000 ` +
@@ -129,16 +114,15 @@ function speakerInfo(id, port, passphrase, host) {
   };
 }
 
-// ---------- jednotlivé scény ----------
-
 async function buildInfoBar() {
   if (!(await createScene(NAMES.barLayer))) return;
+  // alignment v OBS: 5 = levý horní roh, 1 = vlevo na střed
   await addSource(NAMES.barLayer, NAMES.barBackground, COLOR_KIND,
     { color: COLOR_BAR, width: W, height: BAR_HEIGHT },
-    { positionX: 0, positionY: H - BAR_HEIGHT, alignment: 5 }); // 5 = levý horní roh
+    { positionX: 0, positionY: H - BAR_HEIGHT, alignment: 5 });
   await addSource(NAMES.barLayer, NAMES.barText, TEXT_KIND,
     textSettings(BAR_DEFAULT_TEXT, 44),
-    { positionX: 40, positionY: H - BAR_HEIGHT / 2, alignment: 1 }); // 1 = vlevo, svisle na střed
+    { positionX: 40, positionY: H - BAR_HEIGHT / 2, alignment: 1 });
 }
 
 const GRAPHIC_TRANSFORM = () => ({
@@ -146,9 +130,7 @@ const GRAPHIC_TRANSFORM = () => ({
   boundsType: 'OBS_BOUNDS_STRETCH', boundsWidth: W, boundsHeight: H,
 });
 
-// Scéna INFO už existuje (např. z dřívějšího spuštění z jiné složky). Obrázek v ní mohl zůstat
-// s cestou, která už neplatí, a OBS pak hlásí chybějící soubor. Nastaví aktuální infografika.png,
-// doplní obrázek a lištu, když chybí, a vypne náhradní text.
+// když INFO existuje z dřívějška, opraví cestu k infografice a vypne záložní text
 async function repairInfo() {
   if (!existsSync(INFOGRAFIKA)) {
     console.log(`  ! ${INFOGRAFIKA} nenalezen, INFO zůstává beze změny`);
@@ -164,9 +146,10 @@ async function repairInfo() {
     await obs.call('SetSceneItemEnabled', { sceneName: NAMES.infoScene, sceneItemId: item('INFO_Graphic').sceneItemId, sceneItemEnabled: true });
   } else {
     const sceneItemId = await addSource(NAMES.infoScene, 'INFO_Graphic', 'image_source', { file: INFOGRAFIKA }, GRAPHIC_TRANSFORM());
-    await obs.call('SetSceneItemIndex', { sceneName: NAMES.infoScene, sceneItemId, sceneItemIndex: 0 }); // úplně dospod, pod lištu
+    // index 0 je v OBS úplně dole pod lištou
+    await obs.call('SetSceneItemIndex', { sceneName: NAMES.infoScene, sceneItemId, sceneItemIndex: 0 });
   }
-  for (const name of ['INFO_BG', 'INFO_Title']) {   // náhradní pozadí a text by obrázek zakryly
+  for (const name of ['INFO_BG', 'INFO_Title']) {
     if (item(name)) await obs.call('SetSceneItemEnabled', { sceneName: NAMES.infoScene, sceneItemId: item(name).sceneItemId, sceneItemEnabled: false });
   }
   if (!item(NAMES.barLayer)) await addNestedScene(NAMES.infoScene, NAMES.barLayer);
@@ -179,17 +162,15 @@ async function buildInfo() {
     return;
   }
   if (existsSync(INFOGRAFIKA)) {
-    // Obrázek přes celé plátno (infografika.png, 1920×1080).
     await addSource(NAMES.infoScene, 'INFO_Graphic', 'image_source', { file: INFOGRAFIKA }, GRAPHIC_TRANSFORM());
   } else {
-    // Náhradní řešení, když obrázek chybí: barevné pozadí a nadpis.
     console.log(`  ! ${INFOGRAFIKA} nenalezen, INFO bude jen s textem`);
     await addSource(NAMES.infoScene, 'INFO_BG', COLOR_KIND,
       { color: COLOR_BACKGROUND, width: W, height: H },
       { positionX: 0, positionY: 0, alignment: 5 });
     await addSource(NAMES.infoScene, 'INFO_Title', TEXT_KIND,
       textSettings('Za okamžik pokračujeme', 96),
-      { positionX: W / 2, positionY: H / 2, alignment: 0 }); // 0 = střed
+      { positionX: W / 2, positionY: H / 2, alignment: 0 });
   }
   await addNestedScene(NAMES.infoScene, NAMES.barLayer);
 }
@@ -199,7 +180,7 @@ async function buildSpeaker(id, host) {
   const inputName = NAMES.speakerInput(id);
 
   if (!(await createScene(sceneName))) {
-    // Scéna už existuje: port a heslo se načtou z jejího SRT zdroje, aby byly i ve speakers.json.
+    // u existující scény jen vytáhneme port a heslo pro speakers.json
     try {
       const { inputSettings } = await obs.call('GetInputSettings', { inputName });
       const url = new URL(inputSettings.input);
@@ -211,15 +192,16 @@ async function buildSpeaker(id, host) {
   }
 
   const port = BASE_PORT + id;
-  const passphrase = randomBytes(12).toString('hex'); // 24 znaků, SRT chce 10–79
+  const passphrase = randomBytes(12).toString('hex');
+  // zdroj držíme aktivní i na pozadí kvůli náhledům a přepínání bez výpadku
   await addSource(sceneName, inputName, 'ffmpeg_source', {
     is_local_file: false,
     input: srtListenUrl(port, passphrase),
     input_format: 'mpegts',
     reconnect_delay_sec: 1,
-    restart_on_activate: false,   // při přepnutí scény se spojení nepřeruší
-    close_when_inactive: false,   // zdroj běží i mimo vysílání (kvůli náhledům v režii)
-    clear_on_media_end: true,     // při výpadku zčerná
+    restart_on_activate: false,
+    close_when_inactive: false,
+    clear_on_media_end: true,
   }, {
     positionX: 0, positionY: 0, alignment: 5,
     boundsType: 'OBS_BOUNDS_SCALE_INNER', boundsWidth: W, boundsHeight: H, boundsAlignment: 0,
@@ -228,7 +210,6 @@ async function buildSpeaker(id, host) {
   return speakerInfo(id, port, passphrase, host);
 }
 
-// Rozlišení 1920×1080 při 30 fps a adresa, kam OBS vysílá program (nginx na stejném PC).
 async function configureOutput() {
   const { outputActive } = await obs.call('GetStreamStatus');
   if (outputActive) {
@@ -240,8 +221,7 @@ async function configureOutput() {
     fpsNumerator: 30, fpsDenominator: 1,
   });
   console.log('  + video 1920×1080, 30 fps');
-  // Adresa streamu se přepíše jen při zadání --rtmp nebo --key, nebo když v OBS ještě žádná není.
-  // Opakované spuštění skriptu tak nepřepíše adresu nastavenou dříve.
+  // už nastavenou RTMP adresu nepřepisujeme, leda by přišla přes --rtmp/--key
   const current = await obs.call('GetStreamServiceSettings');
   const currentServer = current.streamServiceSettings?.server;
   if (opts.rtmp || opts.key || current.streamServiceType !== 'rtmp_custom' || !currentServer) {
@@ -256,8 +236,6 @@ async function configureOutput() {
     console.log(`  - stream už nastavený (${currentServer}), beze změny. Jinou adresu lze zadat přepínačem --rtmp`);
   }
 }
-
-// ---------- hlavní program ----------
 
 async function main() {
   if (!PASSWORD) {
