@@ -2,20 +2,6 @@
 
 Týmový projekt BPC-MDS 2026/27. Vzdálení řečníci posílají obraz a zvuk přes šifrované SRT do centrálního OBS Studia. Režisér ve webové režii přepíná scény, mění text lišty a přidává nebo maže řečníky. OBS posílá hotový program přes RTMP do nginx, FFmpeg z něj udělá tři kvality a nginx je nabídne divákům jako adaptivní HLS stream přes HTTPS.
 
-```
-Řečníci (OBS / FFmpeg)
-   │  SRT, AES-128, každý řečník vlastní UDP port 10000+id a vlastní heslo
-   ▼
-Centrální OBS Studio ── scény SRC_1 … SRC_N, INFO, lišta InfoBar
-   │                  ╲
-   │ RTMP              ╲ obs-websocket v5 (ws://127.0.0.1:4455, heslo)
-   ▼                    ▼
-nginx, aplikace input   režie (Node.js, director/) ◄── prohlížeč režiséra
-   │
-   ▼  nginx/transcode.js spustí FFmpeg: 720p / 480p / 360p
-nginx, aplikace output ── HLS ── https://<IP>/ stránka pro diváky
-```
-
 ## Struktura projektu
 
 | Cesta | Obsah |
