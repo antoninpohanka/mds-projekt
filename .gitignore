@@ -1,3 +1,11 @@
 node_modules/
-speakers.json
 .env
+speakers.json
+
+# nginx: logy a dočasné soubory (HLS segmenty) nepatří do gitu ani do odevzdání
+nginx/logs/*
+!nginx/logs/.gitkeep
+nginx/temp/*
+!nginx/temp/tmp_hls/
+nginx/temp/tmp_hls/*
+!nginx/temp/tmp_hls/.gitkeep

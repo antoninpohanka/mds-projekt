@@ -39,7 +39,7 @@ function applyPreviews() {
 // ---------- vykreslení ----------
 
 function speakerCard(s) {
-  const [color, label] = s.flow === null ? ['secondary', 'zjišťuji…']
+  const [color, label] = s.flow === null ? ['secondary', 'ověřuje se…']
     : s.flow ? ['success', 'obraz teče']
     : ['danger', s.staleSec ? `nic nepřichází (${s.staleSec} s)` : 'nic nepřichází'];
   return `
@@ -77,9 +77,10 @@ function render() {
     $('#hlsWrap').classList.remove('d-none');
     player = videojs('hls', { autoplay: true, muted: true, liveui: true,
       sources: [{ src: s.hlsUrl, type: 'application/x-mpegURL' }] });
+    watchHls(s.hlsUrl);
   }
 
-  // Přestavět jen když se něco změnilo, ať náhledy neblikají.
+  // Seznamy se přestaví jen při změně, aby náhledy neblikaly.
   const key = JSON.stringify([s.speakers, s.scenes, s.inputs, s.program]);
   if (key === lastKey) return;
   lastKey = key;
@@ -97,6 +98,22 @@ function render() {
   applyPreviews();
 }
 
+// Náhled HLS: když stream při otevření režie ještě neběží, po výpadku nebo po novém
+// spuštění vysílání přehrávač skončí chybou nebo zamrzne. Každých 8 s se proto kontroluje,
+// jestli se hýbe, a když ne, načte se stream znovu.
+function watchHls(url) {
+  let lastTime = -1;
+  setInterval(() => {
+    const t = player.currentTime();
+    if (player.error() || (!player.paused() && t === lastTime)) {
+      player.error(null);
+      player.src({ src: url + '?t=' + Date.now(), type: 'application/x-mpegURL' });
+      player.play()?.catch(() => {});
+    }
+    lastTime = t;
+  }, 8000);
+}
+
 // ---------- pokyny ----------
 
 function showInstructions(i) {
@@ -108,11 +125,11 @@ function showInstructions(i) {
       <dt class="col-sm-4">Port</dt><dd class="col-sm-8">${i.port} (${esc(i.protocol)})</dd>
       <dt class="col-sm-4">Klíč (passphrase)</dt><dd class="col-sm-8"><code>${esc(i.passphrase)}</code></dd>
     </dl>
-    <p class="mb-1">V OBS řečníka: Nastavení → Vysílání → Služba: Vlastní…, Server:</p>
+    <p class="mb-1">V OBS řečníka: Settings → Stream → Service: Custom… (česky Nastavení → Vysílání → Služba: Vlastní…), do pole Server se vkládá celá adresa včetně části za otazníkem. Stream Key zůstává prázdný.</p>
     <pre>${esc(i.obsServer)}</pre>${copyBtn(i.obsServer)}
     <p class="mt-3 mb-1">Test bez kamery (FFmpeg):</p>
     <pre>${esc(i.ffmpegTest)}</pre>${copyBtn(i.ffmpegTest)}
-    <p class="small text-secondary mt-3 mb-0">Klíč je tajný: pošli ho jen tomuto řečníkovi. Řečník na stejném PC použije místo adresy studia 127.0.0.1.</p>`;
+    <p class="small text-secondary mt-3 mb-0">Klíč je tajný a předává se pouze tomuto řečníkovi. Řečník na stejném PC použije místo adresy studia 127.0.0.1.</p>`;
   bootstrap.Modal.getOrCreateInstance('#instrModal').show();
 }
 

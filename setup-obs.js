@@ -1,3 +1,12 @@
+// setup-obs.js – jednorázová příprava centrálního OBS
+//
+// Použití (v kořenové složce projektu, OBS musí běžet se zapnutým WebSocket serverem):
+//   node setup-obs.js HESLO [POČET_ŘEČNÍKŮ] [--host IP] [--rtmp URL] [--key KLÍČ]
+//
+// Nastaví plátno 1920×1080 při 30 fps, adresu RTMP streamu, scény INFO a SRC_1 … SRC_N,
+// lištu InfoBar a SRT zdroje řečníků. Pokyny pro řečníky uloží do speakers.json.
+// Opakované spuštění existující scény přeskočí a ve scéně INFO jen opraví cestu k obrázku.
+
 import OBSWebSocket from 'obs-websocket-js';
 import { randomBytes } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -26,7 +35,7 @@ const INFOGRAFIKA = join(HERE, 'infografika.png');
 const SPEAKERS_FILE = join(HERE, 'speakers.json');
 
 
-const DEFAULT_RTMP = 'rtmp://127.0.0.1/program'; // nginx na stejném PC
+const DEFAULT_RTMP = 'rtmp://127.0.0.1/input'; // aplikace `input` v nginx/conf/nginx.conf (nginx na stejném PC)
 const DEFAULT_KEY = 'stream';
 const SRT_LATENCY_US = 200000;  // 200 ms (OBS/FFmpeg ji chce v mikrosekundách)
 const BAR_HEIGHT = 100;         // výška lišty v pixelech
@@ -73,7 +82,7 @@ function localIp() {
 // Vytvoří scénu. Když už existuje, vrátí false a nic nedělá.
 async function createScene(name) {
   if (sceneNames.has(name)) {
-    console.log(`  - scéna ${name} už existuje, přeskakuji`);
+    console.log(`  - scéna ${name} už existuje, přeskočeno`);
     return false;
   }
   await obs.call('CreateScene', { sceneName: name });
@@ -96,6 +105,7 @@ async function addSource(sceneName, inputName, inputKind, inputSettings, transfo
   if (transform) {
     await obs.call('SetSceneItemTransform', { sceneName, sceneItemId, sceneItemTransform: transform });
   }
+  return sceneItemId;
 }
 
 // Vloží jednu scénu do druhé (tak se lišta dostane do všech scén).
@@ -131,14 +141,46 @@ async function buildInfoBar() {
     { positionX: 40, positionY: H - BAR_HEIGHT / 2, alignment: 1 }); // 1 = vlevo, svisle na střed
 }
 
+const GRAPHIC_TRANSFORM = () => ({
+  positionX: 0, positionY: 0, alignment: 5,
+  boundsType: 'OBS_BOUNDS_STRETCH', boundsWidth: W, boundsHeight: H,
+});
+
+// Scéna INFO už existuje (např. z dřívějšího spuštění z jiné složky). Obrázek v ní mohl zůstat
+// s cestou, která už neplatí, a OBS pak hlásí chybějící soubor. Nastaví aktuální infografika.png,
+// doplní obrázek a lištu, když chybí, a vypne náhradní text.
+async function repairInfo() {
+  if (!existsSync(INFOGRAFIKA)) {
+    console.log(`  ! ${INFOGRAFIKA} nenalezen, INFO zůstává beze změny`);
+    return;
+  }
+  const { sceneItems } = await obs.call('GetSceneItemList', { sceneName: NAMES.infoScene });
+  const item = name => sceneItems.find(i => i.sourceName === name);
+
+  if (inputNames.has('INFO_Graphic')) {
+    await obs.call('SetInputSettings', { inputName: 'INFO_Graphic', inputSettings: { file: INFOGRAFIKA } });
+  }
+  if (item('INFO_Graphic')) {
+    await obs.call('SetSceneItemEnabled', { sceneName: NAMES.infoScene, sceneItemId: item('INFO_Graphic').sceneItemId, sceneItemEnabled: true });
+  } else {
+    const sceneItemId = await addSource(NAMES.infoScene, 'INFO_Graphic', 'image_source', { file: INFOGRAFIKA }, GRAPHIC_TRANSFORM());
+    await obs.call('SetSceneItemIndex', { sceneName: NAMES.infoScene, sceneItemId, sceneItemIndex: 0 }); // úplně dospod, pod lištu
+  }
+  for (const name of ['INFO_BG', 'INFO_Title']) {   // náhradní pozadí a text by obrázek zakryly
+    if (item(name)) await obs.call('SetSceneItemEnabled', { sceneName: NAMES.infoScene, sceneItemId: item(name).sceneItemId, sceneItemEnabled: false });
+  }
+  if (!item(NAMES.barLayer)) await addNestedScene(NAMES.infoScene, NAMES.barLayer);
+  console.log(`  + INFO: obrázek ${INFOGRAFIKA}`);
+}
+
 async function buildInfo() {
-  if (!(await createScene(NAMES.infoScene))) return;
+  if (!(await createScene(NAMES.infoScene))) {
+    await repairInfo();
+    return;
+  }
   if (existsSync(INFOGRAFIKA)) {
     // Obrázek přes celé plátno (infografika.png, 1920×1080).
-    await addSource(NAMES.infoScene, 'INFO_Graphic', 'image_source', { file: INFOGRAFIKA }, {
-      positionX: 0, positionY: 0, alignment: 5,
-      boundsType: 'OBS_BOUNDS_STRETCH', boundsWidth: W, boundsHeight: H,
-    });
+    await addSource(NAMES.infoScene, 'INFO_Graphic', 'image_source', { file: INFOGRAFIKA }, GRAPHIC_TRANSFORM());
   } else {
     // Náhradní řešení, když obrázek chybí: barevné pozadí a nadpis.
     console.log(`  ! ${INFOGRAFIKA} nenalezen, INFO bude jen s textem`);
@@ -157,13 +199,13 @@ async function buildSpeaker(id, host) {
   const inputName = NAMES.speakerInput(id);
 
   if (!(await createScene(sceneName))) {
-    // Scéna už existuje: vytáhni port a heslo z jejího SRT zdroje, ať jsou v speakers.json.
+    // Scéna už existuje: port a heslo se načtou z jejího SRT zdroje, aby byly i ve speakers.json.
     try {
       const { inputSettings } = await obs.call('GetInputSettings', { inputName });
       const url = new URL(inputSettings.input);
       return speakerInfo(id, Number(url.port), url.searchParams.get('passphrase'), host);
     } catch {
-      console.log(`  ! ve scéně ${sceneName} jsem nenašel zdroj ${inputName}`);
+      console.log(`  ! ve scéně ${sceneName} nebyl nalezen zdroj ${inputName}`);
       return null;
     }
   }
@@ -186,11 +228,11 @@ async function buildSpeaker(id, host) {
   return speakerInfo(id, port, passphrase, host);
 }
 
-// Rozlišení 1920×1080 při 30 fps a adresa, kam OBS vysílá program (nginx od Árona).
+// Rozlišení 1920×1080 při 30 fps a adresa, kam OBS vysílá program (nginx na stejném PC).
 async function configureOutput() {
   const { outputActive } = await obs.call('GetStreamStatus');
   if (outputActive) {
-    console.log('  ! OBS právě vysílá – rozlišení ani adresu streamu neměním');
+    console.log('  ! OBS právě vysílá, rozlišení ani adresa streamu se nemění');
     return;
   }
   await obs.call('SetVideoSettings', {
@@ -198,8 +240,8 @@ async function configureOutput() {
     fpsNumerator: 30, fpsDenominator: 1,
   });
   console.log('  + video 1920×1080, 30 fps');
-  // Adresu streamu přepíše jen, když ji zadáš (--rtmp), nebo když v OBS ještě žádná není.
-  // Opakované spuštění skriptu tak nesmaže adresu, kterou ti dal Áron.
+  // Adresa streamu se přepíše jen při zadání --rtmp nebo --key, nebo když v OBS ještě žádná není.
+  // Opakované spuštění skriptu tak nepřepíše adresu nastavenou dříve.
   const current = await obs.call('GetStreamServiceSettings');
   const currentServer = current.streamServiceSettings?.server;
   if (opts.rtmp || opts.key || current.streamServiceType !== 'rtmp_custom' || !currentServer) {
@@ -211,7 +253,7 @@ async function configureOutput() {
     });
     console.log(`  + stream: ${server}, klíč ${key}`);
   } else {
-    console.log(`  - stream už nastavený (${currentServer}), neměním. Jinou adresu zadej přes --rtmp`);
+    console.log(`  - stream už nastavený (${currentServer}), beze změny. Jinou adresu lze zadat přepínačem --rtmp`);
   }
 }
 
@@ -219,7 +261,7 @@ async function configureOutput() {
 
 async function main() {
   if (!PASSWORD) {
-    console.error('Chybí heslo. Spusť: node setup-obs.js HESLO_K_WEBSOCKETU');
+    console.error('Chybí heslo k WebSocket serveru OBS. Použití: node setup-obs.js HESLO [POČET_ŘEČNÍKŮ] [--host IP] [--rtmp URL] [--key KLÍČ]');
     process.exit(1);
   }
   if (!Number.isInteger(SPEAKER_COUNT) || SPEAKER_COUNT < 1 || SPEAKER_COUNT > 10) {
@@ -231,12 +273,12 @@ async function main() {
     await obs.connect(OBS_URL, PASSWORD);
   } catch (err) {
     console.error(`Nepodařilo se připojit k OBS (${OBS_URL}): ${err.message}`);
-    console.error('Je OBS zapnuté? Je v Tools → WebSocket Server Settings zapnutý server a sedí heslo?');
+    console.error('Je OBS zapnuté? Je v Tools → WebSocket Server Settings zapnutý server a souhlasí heslo?');
     process.exit(1);
   }
   console.log(`Připojeno k OBS (${OBS_URL})`);
 
-  console.log('Nastavuji OBS:');
+  console.log('Nastavení OBS:');
   await configureOutput();
   ({ baseWidth: W, baseHeight: H } = await obs.call('GetVideoSettings'));
   console.log(`Plátno: ${W}×${H}`);
@@ -254,7 +296,7 @@ async function main() {
   const { inputs } = await obs.call('GetInputList');
   inputs.forEach(i => inputNames.add(i.inputName));
 
-  console.log('Vytvářím scény:');
+  console.log('Vytváření scén:');
   await buildInfoBar();
   await buildInfo();
   const host = opts.host || localIp();

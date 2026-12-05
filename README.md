@@ -1,81 +1,124 @@
-## Not release-ready README!
+# MDS Live – živé vysílání se vzdálenými řečníky
 
-This README is only a draft, and is not meant to be used in the project.
+Týmový projekt BPC-MDS 2026/27. Vzdálení řečníci posílají obraz a zvuk přes šifrované SRT do centrálního OBS Studia. Režisér ve webové režii přepíná scény, mění text lišty a přidává nebo maže řečníky. OBS posílá hotový program přes RTMP do nginx, FFmpeg z něj udělá tři kvality a nginx je nabídne divákům jako adaptivní HLS stream přes HTTPS.
 
-## Obsah složky
+```
+Řečníci (OBS / FFmpeg)
+   │  SRT, AES-128, každý řečník vlastní UDP port 10000+id a vlastní heslo
+   ▼
+Centrální OBS Studio ── scény SRC_1 … SRC_N, INFO, lišta InfoBar
+   │                  ╲
+   │ RTMP              ╲ obs-websocket v5 (ws://127.0.0.1:4455, heslo)
+   ▼                    ▼
+nginx, aplikace input   režie (Node.js, director/) ◄── prohlížeč režiséra
+   │
+   ▼  nginx/transcode.js spustí FFmpeg: 720p / 480p / 360p
+nginx, aplikace output ── HLS ── https://<IP>/ stránka pro diváky
+```
 
-| Soubor | Účel |
+## Struktura projektu
+
+| Cesta | Obsah |
 | --- | --- |
-| `setup-obs.js` | jednorázová příprava OBS: rozlišení, adresa streamu, scény, lišta, SRT zdroje |
-| `stav-obs.js` | kontrola: co je ve vysílání, kteří řečníci jsou připojení; umí změnit text lišty a přepnout scénu |
-| `names.js` | názvy scén a zdrojů na jednom místě (podle nich pracuje i backend) |
+| `start-all.bat`, `stop-all.bat` | spuštění a zastavení nginx, převodu a režie jedním kliknutím |
+| `setup-obs.js` | jednorázová příprava OBS (plátno, adresa streamu, scény, lišta, SRT zdroje řečníků) |
+| `stav-obs.js` | kontrola OBS z terminálu, umí přepnout scénu a změnit lištu |
+| `names.js` | názvy scén a zdrojů, sdílí je skripty i režie |
 | `infografika.png` | obrázek do scény `INFO` (1920×1080) |
-| `package.json` | seznam knihoven pro Node.js (jen `obs-websocket-js`) |
-| `speakers.json` | vznikne po spuštění `setup-obs.js`, pokyny a hesla pro řečníky, **nepatří do gitu** |
+| `director/server.js` | backend režie, jediný mluví s OBS, dělá náhledy a hlídá výpadek |
+| `director/public/` | webové rozhraní režie |
+| `director/.env.example` | vzor konfigurace režie, zkopírovat jako `director/.env` |
+| `nginx/` | nginx 1.25.3 s nginx-rtmp-module pro Windows (verze ze cvičení) |
+| `nginx/conf/nginx.conf` | RTMP aplikace `input` a `output`, HLS, HTTPS, proxy pro režii |
+| `nginx/conf/ssl/` | self-signed certifikát pro `localhost` a `127.0.0.1` |
+| `nginx/site/` | stránka pro diváky (Video.js a Bootstrap jsou ve `site/vendor`, funguje bez internetu) |
+| `nginx/transcode.js` | spouští FFmpeg, který dělá tři kvalitativní varianty |
+| `obs-export/` | export kolekce scén a profilu OBS |
 
 ## Požadavky
 
-- OBS Studio 30 nebo novější (obs-websocket v5 je už vestavěný)
-- Node.js LTS (v terminálu funguje `node -v`)
-- FFmpeg jen pro testovací řečníky bez kamery (v terminálu funguje `ffmpeg -version`)
+- Windows 10/11, OBS Studio 30 nebo novější, Node.js LTS a FFmpeg v PATH (`node -v`, `ffmpeg -version`).
+- Chrome nebo Edge. Režie načítá Bootstrap a Video.js z CDN, stránka pro diváky je má u sebe.
 
 ## Jednorázová příprava
 
-1. **Zapnout websocket v OBS:** Tools → WebSocket Server Settings → Enable WebSocket server, port `4455`, Enable Authentication. Heslo zkopírovat (Show Connect Info).
-2. **Nainstalovat knihovnu:** v terminálu ve složce `mds-obs-studio` spustit `npm install`.
-3. **Připravit OBS:** `node setup-obs.js HESLO`. Skript nastaví plátno 1920×1080 při 30 fps, adresu streamu, vytvoří scény a vypíše pokyny pro řečníky (uloží je i do `speakers.json`).
-   - Jiný počet řečníků: `node setup-obs.js HESLO 5`.
-   - Adresa nginx od Árona: `node setup-obs.js HESLO 3 --rtmp rtmp://<IP>/program --key stream`.
-   - Skript jde spustit znovu bez rizika. Existující scény přeskočí a u stávajících řečníků zachová port i heslo.
-4. **Výstup ručně v OBS:** Settings → Output → Output Mode Simple, Video Bitrate 6000 Kbps, enkodér hardwarový (NVENC / QuickSync / AMF), pokud je k dispozici.
-5. **Firewall:** při prvním příchodu řečníka se Windows může zeptat na povolení OBS, povolit privátní sítě. Řečníci posílají na UDP porty 10001–10010.
+1. **OBS websocket.** Tools → WebSocket Server Settings → Enable WebSocket server, port `4455`, Enable Authentication. Heslo zkopírovat přes Show Connect Info.
+2. **Knihovny.** V kořeni projektu `npm install`, pak ve složce `director` taky `npm install` (`start-all.bat` to udělá sám, když chybí).
+3. **Konfigurace režie.** Zkopírovat `director/.env.example` jako `director/.env` a vyplnit `OBS_PASSWORD`. Do `PUBLIC_HOST` napsat IP adresu tohoto PC v síti (`ipconfig`), tu dostanou řečníci v pokynech.
+4. **Scény v OBS.** `node setup-obs.js HESLO 3 --rtmp rtmp://127.0.0.1/input --key stream`. Nastaví plátno 1920×1080 při 30 fps, adresu streamu a scény pro 3 řečníky. Skript jde spustit znovu, existující scény přeskočí.
+5. **Výstup OBS.** Settings → Output: Video Bitrate 6000 Kbps, hardwarový enkodér (QuickSync / NVENC / AMF), pokud je k dispozici.
+6. **Certifikát (doporučeno).** `certutil -user -addstore Root nginx\conf\ssl\cert.pem` a potvrdit. Chrome a Edge pak `https://127.0.0.1` a `https://localhost` berou bez varování. Jinak stačí varování v prohlížeči jednou potvrdit. Náhled HLS v režii certifikát nepotřebuje, protože ho režie čte přímo ze složky nginx.
+7. **Firewall.** Při prvním spuštění povolit `NGINX.exe` a OBS pro privátní sítě. Řečníci posílají na UDP 10001–10010, diváci chodí na TCP 443.
 
-## Co skript v OBS vytvoří
+## Spuštění
 
-| Název | Typ | Popis |
+1. Zapnout OBS.
+2. Spustit `start-all.bat`. Otevřou se tři okna (`MDS nginx`, `MDS prevod`, `MDS rezie`) a v prohlížeči režie a stránka pro diváky.
+3. V OBS Start Streaming. Okno `MDS prevod` vypíše „Program přichází“ a do pár sekund se divákům objeví přehrávač.
+4. Konec: Stop Streaming v OBS a `stop-all.bat`.
+
+Ruční spuštění bez .bat: v `nginx` spustit `NGINX.exe`, v kořeni `node nginx/transcode.js`, ve `director` `npm start`. Kontrola konfigurace nginx: ve složce `nginx` příkaz `NGINX.exe -t`.
+
+## Adresy a porty
+
+| Co | Adresa | Port |
 | --- | --- | --- |
-| `InfoBar_Layer` | scéna | pomocná scéna s lištou dole, vložená do všech ostatních scén |
-| `InfoBar` | textový zdroj | text lišty, **jediný** pro všechny scény |
-| `InfoBar_BG` | barva | poloprůhledný černý pruh pod textem |
-| `INFO` | scéna | infografika + lišta, záložní obraz při výpadku řečníka |
-| `SRC_<id>` | scéna | scéna řečníka, např. `SRC_1` |
-| `SRT_<id>` | mediální zdroj | SRT příjem řečníka, čeká na UDP portu `10000 + id` |
+| stránka pro diváky | `https://<IP>/` | 443/TCP (80 přesměruje na HTTPS) |
+| HLS master playlist | `https://<IP>/hls/stream.m3u8` | 443/TCP |
+| statistiky RTMP | `https://<IP>/stats` | 443/TCP |
+| režie | `http://localhost:3000` nebo `https://<IP>:8443` | 3000/TCP, 8443/TCP |
+| RTMP z OBS do nginx | `rtmp://127.0.0.1/input`, klíč `stream` | 1935/TCP, jen z tohoto PC |
+| obs-websocket | `ws://127.0.0.1:4455` | 4455/TCP, jen pro backend režie |
+| SRT od řečníků | `srt://<IP-studia>:10000+id` | 10001–10010/UDP |
 
-Lišta je jedna scéna vložená do ostatních (nested scene). Text se proto mění na jednom místě a změna se projeví všude.
+## Ovládání
 
-## Kontrola, že všechno funguje
+### Režie (`http://localhost:3000`)
 
-```
-node stav-obs.js HESLO
-```
+- **Záhlaví** ukazuje, jestli je backend připojený k OBS a jestli OBS vysílá RTMP.
+- **Ve vysílání** je náhled programu z OBS a název scény, která je právě ve vysílání.
+- **Text v liště** změní text spodní lišty ve všech scénách najednou (Enter nebo Změnit text).
+- **Výstup pro diváky** je HLS přehrávač, tedy to, co vidí diváci (o pár sekund později než program).
+- **Přepnout na INFO** dá do vysílání scénu s infografikou.
+- **Řečníci** mají každý svou kartu s náhledem a stavem. „obraz teče“ znamená, že obraz přichází, „nic nepřichází (N s)“ znamená výpadek. Červený rámeček má karta, která je ve vysílání.
+  - **Do vysílání** přepne program na tohoto řečníka.
+  - **Pokyny** ukážou identifikátor, adresu, port a heslo řečníka, hotovou adresu do OBS a testovací příkaz FFmpeg (tlačítko Kopírovat).
+  - **Smazat** odstraní scénu i SRT zdroj řečníka. Když byl ve vysílání, program se nejdřív přepne na INFO.
+- **Přidat řečníka** vytvoří nového řečníka s dalším volným číslem, vlastním portem a náhodným heslem a rovnou ukáže jeho pokyny.
+- **Scény a zdroje v OBS** vypisuje všechno, co v OBS je, a jde odtud přepnout libovolnou scénu.
+- **Hlídač výpadku** běží v backendu. Když vysílaný řečník 15 s nepošle nový obraz, přepne program na `INFO`, i když režie není otevřená v prohlížeči.
 
-Vypíše scénu ve vysílání, jestli OBS streamuje, text lišty a u každého řečníka jeho stav (`PŘIPOJEN, obraz teče` / `NIC NEPŘICHÁZÍ` / `čeká na řečníka`). Jestli obraz teče, pozná podle dvou malých snímků zdroje vzatých 1,5 s po sobě: když se liší, obraz se hýbe. Samotný stav zdroje v OBS na to nestačí, protože po odpojení řečníka zůstává „playing“. Další možnosti:
+### Stránka pro diváky (`https://<IP>/`)
 
-```
-node stav-obs.js HESLO --text "Panelová diskuse: řečník 2"
-node stav-obs.js HESLO --scene SRC_2
-```
+- Než vysílání začne, ukazuje „Čekáme na zahájení vysílání“. Po startu se přehrávač zobrazí sám, bez obnovení stránky. Po konci vysílání se do ~20 s vrátí k čekací hlášce.
+- **Kvalita Automaticky** vybírá variantu podle rychlosti připojení a velikosti přehrávače (na celou obrazovku přejde na vyšší). Ručně jde zvolit 720p, 480p nebo 360p. Vedle je vidět, která varianta právě hraje.
+- Stránka je responzivní, z mobilu v síti stačí otevřít `https://<IP-PC>/` a potvrdit varování k certifikátu.
 
-## Test se třemi řečníky bez kamer
+### Okna a kontrola
 
-1. Spustit OBS, případně `node setup-obs.js HESLO`.
-2. Ze `speakers.json` (nebo z výpisu skriptu) vzít příkaz `ffmpegTest` pro řečníka 1 a spustit ho v novém terminálu. Na stejném PC místo IP studia použít `127.0.0.1`.
-3. Totéž pro řečníky 2 a 3, každý ve vlastním terminálu. Každý má jinou barvu obrazce a jiný tón.
-4. V OBS se v `SRC_1` až `SRC_3` objeví obrazce, `node stav-obs.js HESLO` ukáže tři připojené řečníky.
-5. Test hesla: v příkazu změnit jeden znak hesla. Spojení musí selhat (FFmpeg hlásí chybu připojení, v OBS se nic neobjeví).
-6. Test výpadku: jeden terminál zavřít. Scéna zčerná a `stav-obs.js` u něj ukáže `NIC NEPŘICHÁZÍ`. Přepnutí na `INFO` po 15 s dělá backend.
+- `MDS prevod` vypisuje použitý enkodér (při startu zkusí NVENC, QuickSync a AMF, jinak libx264) a každých 10 s fps a rychlost převodu. Rychlost pod 1.0x znamená, že PC převod nestíhá.
+- `MDS rezie` vypisuje připojení k OBS, zásahy hlídače a přidání nebo smazání řečníků.
+- `MDS nginx` je prázdné, chyby jsou v `nginx/logs/error.log`.
+- `https://127.0.0.1/stats` ukazuje, kdo publikuje do `input` a `output` a kolik dat teče.
+- `node stav-obs.js HESLO` vypíše program, stav RTMP, lištu a stav řečníků. `--text "..."` změní lištu, `--scene SRC_2` přepne program.
 
-## Návod pro řečníky
+### Když něco nejde
 
-Od režie dostanete **ID, port a heslo**, případně rovnou celou adresu.
+- **INFO bez infografiky nebo OBS hlásí chybějící soubor:** `node setup-obs.js HESLO 3`. U existující scény `INFO` nastaví cestu k aktuálnímu `infografika.png` a doplní, co chybí.
+- **Náhled HLS v režii ukazuje chybu:** v `director/.env` musí být `HLS_URL=/hls/stream.m3u8`. Režie pak čte HLS přímo ze složky nginx a nevadí jí self-signed certifikát. Když stream ještě neběží, zkouší to každých 8 s znovu.
+- **Divákům se přehrávač neobjeví:** okno `MDS prevod` musí psát „Program přichází“. Jinak zkontrolovat v OBS adresu `rtmp://127.0.0.1/input` a klíč `stream` a soubor `nginx/logs/error.log`.
 
-**OBS Studio:** Settings → Stream → Service `Custom...`, do **Server** vložit adresu:
+## Návod pro publikující (řečníky)
+
+Od režie dostanete identifikátor, port a heslo, nebo rovnou celou adresu.
+
+**OBS Studio:** Settings → Stream → Service `Custom...`, do Server vložit
 
 ```
 srt://<IP-studia>:<port>?mode=caller&latency=200000&passphrase=<heslo>&pbkeylen=16
 ```
 
-Stream Key nechat prázdný, Settings → Output → Video Bitrate cca 2500–4000 Kbps, pak Start Streaming.
+Do pole Server patří celá adresa včetně části za `?`, jinak se OBS nepřipojí (Failed to connect). Stream Key nechat prázdný, Settings → Output → Video Bitrate 2500–4000 Kbps, pak Start Streaming.
 
 **FFmpeg** (např. ze souboru):
 
@@ -83,76 +126,22 @@ Stream Key nechat prázdný, Settings → Output → Video Bitrate cca 2500–40
 ffmpeg -re -i video.mp4 -c:v libx264 -preset veryfast -tune zerolatency -b:v 2500k -g 60 -c:a aac -f mpegts "srt://<IP-studia>:<port>?mode=caller&latency=200000&passphrase=<heslo>&pbkeylen=16"
 ```
 
-## Rozhraní pro ostatní
+Řečník na stejném PC jako studio použije místo IP adresy `127.0.0.1`. Heslo je osobní, nesdílejte ho.
 
-### Pro backend
+## Jak to funguje
 
-- **Připojení:** `ws://127.0.0.1:4455`, obs-websocket v5, heslo předám osobně. Heslo patří jen do backendu (soubor `.env`), nikdy ne do JavaScriptu v prohlížeči.
-- **Názvy:** viz tabulka výše a soubor `names.js`.
-- **Užitečné požadavky:**
+- **SRT** běží nad UDP, ztracené pakety si vyžádá znovu (ARQ) a kolísání sítě vyrovná latencí 200 ms. OBS ve studiu čeká na portu (listener), řečník se připojuje (caller), takže nepotřebuje veřejnou IP.
+- **Šifrování** `passphrase` + `pbkeylen=16` znamená AES-128. Bez správného hesla studio spojení odmítne už při navazování. Každý řečník má vlastní port i heslo, jde ho tedy odpojit samostatně.
+- **Heslo řečníka** vzniká náhodně při vytvoření jeho scény (`setup-obs.js` nebo tlačítko Přidat řečníka), z 12 náhodných bajtů (`crypto.randomBytes`) jako 24 hexadecimálních znaků. SRT vyžaduje 10 až 79 znaků. Heslo je uložené v adrese SRT zdroje `SRT_<id>` v OBS, odkud ho režie čte pro Pokyny, a opakované spuštění `setup-obs.js` ho nemění.
+- **Lišta** je jedna vnořená scéna `InfoBar_Layer` vložená do všech scén, změna textu se projeví všude.
+- **obs-websocket** je chráněný heslem, které zná jen backend režie. Prohlížeč mluví jen s backendem.
+- **Detekce výpadku** porovnává malé snímky SRT zdroje po 1,5 s. Stav mediálního zdroje nestačí, protože OBS po odpojení řečníka dál hlásí „playing“.
+- **nginx-rtmp** přijímá program v samostatné aplikaci `input`, publikovat do ní smí jen `127.0.0.1`. Windows verze nginx neumí `exec_push`, proto FFmpeg spouští `nginx/transcode.js`. FFmpeg čeká na stream, po skončení vysílání skončí (`play_restart on`) a skript ho spustí znovu.
+- **Varianty** 720p (2,5 Mb/s), 480p (1,2 Mb/s) a 360p (0,6 Mb/s) mají GOP 2 s, stejně dlouhý jako HLS segment, takže přehrávač může přepínat na hranici segmentu. Aplikace `output` je nařeže na HLS a `hls_variant` vytvoří master playlist.
+- **HTTPS** zajišťuje nginx se self-signed certifikátem pro stránku diváků i pro režii (reverzní proxy na port 3000 včetně WebSocketu).
+- **Přehrávač** Video.js (VHS) vybírá kvalitu sám, ruční volba povolí jen jednu variantu. Jestli vysílání běží, pozná stránka podle toho, že se playlist v posledních 10 s změnil.
 
-| Co | Požadavek obs-websocket |
-| --- | --- |
-| seznam scén a co je ve vysílání | `GetSceneList` |
-| přepnout program | `SetCurrentProgramScene` (`sceneName`) |
-| změnit text lišty | `SetInputSettings` (`inputName: "InfoBar"`, `inputSettings: { text }`) |
-| náhled řečníka | `GetSourceScreenshot` (`sourceName: "SRC_1"`, malé rozlišení, max. jednou za 1–2 s) |
-| teče od řečníka obraz? | `GetSourceScreenshot` (`sourceName: "SRT_1"`, PNG 160×90) dvakrát po ~1,5 s, různé snímky = obraz teče |
+## Export a archiv projektu
 
-- **Pozor na hlídač výpadku:** `GetMediaInputStatus` ani událost `MediaInputPlaybackEnded` výpadek SRT spolehlivě nepoznají. Když řečník přestane vysílat, SRT příjem dál čeká na data a OBS hlásí `OBS_MEDIA_STATE_PLAYING`, i když je obraz černý. Ověřeno na OBS 32.2. Hlídač proto musí porovnávat snímky jako `stav-obs.js` (funkce `snapshot`): když jsou snímky 15 s pořád stejné, přepnout na `INFO`. Náhledy pro režii stejně stahuje, takže to může spojit dohromady.
-- **Nový řečník** musí vypadat stejně jako ty ze skriptu (viz `buildSpeaker` v `setup-obs.js`):
-  1. `CreateScene` → `SRC_<id>`,
-  2. `CreateInput` → `SRT_<id>`, typ `ffmpeg_source`, nastavení `is_local_file: false`, `input: "srt://0.0.0.0:<10000+id>?mode=listener&latency=200000&passphrase=<heslo>&pbkeylen=16"`, `input_format: "mpegts"`, `restart_on_activate: false`, `close_when_inactive: false`, `clear_on_media_end: true`,
-  3. `CreateSceneItem` → do `SRC_<id>` vložit `InfoBar_Layer`.
-
-  Heslo musí mít 10–79 znaků (skript používá 24 náhodných hex znaků).
-- **Smazání řečníka:** `RemoveScene` (`SRC_<id>`) a `RemoveInput` (`SRT_<id>`).
-
-### Pro nginx
-
-- OBS posílá program přes RTMP na adresu a stream key od Árona. Výchozí je `rtmp://127.0.0.1/program`, klíč `stream` (nginx na stejném PC). Jinou adresu nastaví `node setup-obs.js HESLO --rtmp ... --key ...`.
-- Výstup je 1920×1080, 30 fps, H.264 cca 6000 kb/s + AAC.
-
-## Režisérské rozhraní
-
-### Sestavení
- 
-```bash
-cd director
-npm install
-```
- 
-Složka `director/` leží vedle `names.js`, protože backend sdílí názvy scén se skripty (`../names.js`).
- 
-### Konfigurace (`.env`)
- 
-| Proměnná | Význam | Výchozí |
-|---|---|---|
-| `OBS_PASSWORD` | heslo k obs-websocket (povinné) | – |
-| `OBS_URL` | adresa WebSocket serveru OBS | `ws://127.0.0.1:4455` |
-| `PORT` | port webového rozhraní | `3000` |
-| `PUBLIC_HOST` | adresa studia, kterou uvidí řečníci v pokynech | první IPv4 adresa PC |
-| `HLS_URL` | adresa HLS výstupu z nginx; zapne Video.js přehrávač | prázdné (přehrávač skrytý) |
-| `WATCHDOG_SEC` | po kolika sekundách bez pohybu obrazu se přepne na INFO | `15` |
- 
-### Spuštění
- 
-1. Zapni OBS a ověř, že WebSocket server běží.
-2. Spusť backend:
-```bash
-npm start
-```
-3. Otevři `http://localhost:3000`.
- 
-Když OBS neběží nebo se odpojí, backend se k němu každé 3 s znovu připojuje a v záhlaví stránky svítí „OBS nedostupné“. Po obnovení spojení se stav načte sám.
- 
-Firewall studia musí pouštět TCP na port rozhraní (3000) a UDP na porty řečníků (10000 + číslo řečníka, tedy 10001, 10002, …).
-
-## Na obhajobu stručně
-
-- **SRT** (Secure Reliable Transport) běží nad UDP, ztracené pakety si vyžádá znovu (ARQ) a vyrovnává kolísání sítě latencí 200 ms.
-- **Listener / caller:** OBS ve studiu čeká na svém portu (listener), řečník se připojuje (caller). Řečník tak nepotřebuje veřejnou IP ani otevřené porty.
-- **Šifrování:** `passphrase` + `pbkeylen=16` znamená AES-128. Bez správného hesla studio spojení odmítne už při navazování (chyba `BADSECRET`).
-- **Vlastní port a heslo pro každého** znamená, že řečníci se nepletou, jde jednoho odpojit změnou jeho hesla a OBS ví, který obraz patří do které scény.
-- **Lišta jako vnořená scéna** znamená, že stačí jedna změna textu a projeví se ve všech scénách.
-- **obs-websocket s heslem** proto, aby OBS neovládl kdokoli v síti. Heslo zná jen backend.
+1. OBS: Scene Collection → Export a Profile → Export do složky `obs-export/` a commitnout.
+2. ZIP z gitu (bez `node_modules`, `.env`, `speakers.json`, logů a HLS segmentů): `git archive --format=zip -o Prijmeni.zip HEAD`, kde Prijmeni je příjmení vedoucího týmu.

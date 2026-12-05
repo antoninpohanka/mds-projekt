@@ -12,6 +12,7 @@
   .card { background: #1d222a; border-color: #2b323d; }
   .onair { border: 2px solid var(--onair) !important; box-shadow: 0 0 0 3px rgba(229,72,77,.25); }
   .ratio img, .ratio .video-js { width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .ratio > .video-js { position: absolute; inset: 0; }   /* jinak má přehrávač výšku 0 (video-js.css přebije Bootstrap) */
   .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #6c757d; margin-right: .4rem; }
   .dot.ok { background: var(--live); } .dot.bad { background: var(--onair); }
   code, pre { font-size: .8rem; }
@@ -69,7 +70,7 @@
       <button id="addSpeaker" class="btn btn-success btn-sm">Přidat řečníka</button>
     </div>
     <div id="speakers" class="row g-3"></div>
-    <p id="noSpeakers" class="text-secondary d-none">Zatím žádný řečník. Přidej prvního tlačítkem nahoře.</p>
+    <p id="noSpeakers" class="text-secondary d-none">Zatím žádný řečník. Nového řečníka přidá tlačítko Přidat řečníka.</p>
   </section>
 
   <!-- Zdroje -->

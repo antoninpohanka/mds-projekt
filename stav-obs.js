@@ -1,6 +1,6 @@
 // stav-obs.js – rychlá kontrola centrálního OBS (bez backendu)
 //
-// Použití (ve složce mds-obs-studio):
+// Použití (v kořenové složce projektu):
 //   node stav-obs.js HESLO                      -> vypíše stav
 //   node stav-obs.js HESLO --text "Nový text"   -> změní text lišty InfoBar
 //   node stav-obs.js HESLO --scene SRC_2        -> přepne program na scénu SRC_2
@@ -13,7 +13,7 @@
 // Proto skript od každého řečníka vezme dva malé snímky ~1,5 s po sobě.
 // Když se liší, obraz se hýbe (živá kamera má vždy aspoň šum). Když jsou
 // stejné, nic nepřichází (černo nebo zamrzlý obraz).
-// Dělá v malém totéž, co později bude dělat backend, takže se hodí
+// V malém dělá totéž co hlídač výpadku v režii (director/server.js), takže se hodí
 // k ověření, že websocket, názvy i SRT fungují.
 
 import OBSWebSocket from 'obs-websocket-js';
@@ -50,7 +50,7 @@ const obs = new OBSWebSocket();
 
 async function main() {
   if (!PASSWORD) {
-    console.error('Chybí heslo. Spusť: node stav-obs.js HESLO_K_WEBSOCKETU');
+    console.error('Chybí heslo k WebSocket serveru OBS. Použití: node stav-obs.js HESLO [--text "..."] [--scene NÁZEV]');
     process.exit(1);
   }
   try {
@@ -71,13 +71,14 @@ async function main() {
 
   const { currentProgramSceneName, scenes } = await obs.call('GetSceneList');
   const { outputActive } = await obs.call('GetStreamStatus');
+  const { streamServiceSettings: svc } = await obs.call('GetStreamServiceSettings');
   const { inputSettings: bar } = await obs.call('GetInputSettings', { inputName: NAMES.barText });
 
   console.log(`\nVe vysílání (program): ${currentProgramSceneName}`);
-  console.log(`Výstup RTMP: ${outputActive ? 'VYSÍLÁ' : 'nevysílá'}`);
+  console.log(`Výstup RTMP: ${outputActive ? 'VYSÍLÁ' : 'nevysílá'} -> ${svc?.server}/${svc?.key}`);
   console.log(`Text lišty:  ${bar.text}`);
 
-  // Scény řečníků poznáme podle názvu SRC_<číslo>.
+  // Scény řečníků se poznají podle názvu SRC_<číslo>.
   const speakerScenes = scenes
     .map(s => s.sceneName)
     .filter(n => /^SRC_\d+$/.test(n))

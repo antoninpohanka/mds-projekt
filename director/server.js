@@ -1,4 +1,4 @@
-// server.js – backend režijního rozhraní. Jediný, kdo mluví s OBS; prohlížeč zná jen tento server.
+// server.js – backend režijního rozhraní. Jako jediný mluví s OBS, prohlížeč komunikuje jen s tímto serverem.
 import 'dotenv/config';
 import express from 'express';
 import { createServer } from 'node:http';
@@ -13,10 +13,13 @@ import { NAMES, BASE_PORT } from '../names.js';
 const OBS_URL = process.env.OBS_URL || 'ws://127.0.0.1:4455';
 const OBS_PASSWORD = process.env.OBS_PASSWORD;
 const PORT = Number(process.env.PORT || 3000);
-const HLS_URL = process.env.HLS_URL || '';
+// HLS pro náhled v režii. Výchozí je relativní adresa, kterou servíruje přímo tento server
+// ze složky nginx (viz /hls níže), takže prohlížeč nemusí věřit self-signed certifikátu nginx.
+const HLS_URL = process.env.HLS_URL ?? '/hls/stream.m3u8';
+const HLS_DIR = process.env.HLS_DIR || join(dirname(fileURLToPath(import.meta.url)), '..', 'nginx', 'temp', 'tmp_hls');
 const WATCHDOG_MS = Number(process.env.WATCHDOG_SEC || 15) * 1000;
 const POLL_MS = 1500;            // odstup snímků (stejně jako stav-obs.js)
-const FLOW_GRACE_MS = 4000;      // tolik ms po poslední změně snímku ještě bereme obraz jako živý
+const FLOW_GRACE_MS = 4000;      // po tuto dobu od poslední změny snímku se obraz ještě považuje za živý
 const MAX_SPEAKERS = 10;
 const SRT_LATENCY_US = 200000;
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -148,7 +151,7 @@ async function pollLoop() {
 
         if (sp.flow === false && program === scene && Date.now() - sp.lastChange > WATCHDOG_MS
           && scenes.includes(NAMES.infoScene)) {
-          log(`Hlídač: ${scene} je ${Math.round(WATCHDOG_MS / 1000)} s bez obrazu, přepínám na ${NAMES.infoScene}`);
+          log(`Hlídač: ${scene} je ${Math.round(WATCHDOG_MS / 1000)} s bez obrazu, přepnuto na ${NAMES.infoScene}`);
           await obs.call('SetCurrentProgramScene', { sceneName: NAMES.infoScene }).catch(() => {});
         }
         if (withPreviews) {
@@ -201,7 +204,7 @@ async function createSpeaker() {
   while (speakers.has(id)) id++;
   if (id > MAX_SPEAKERS) throw new HttpError(409, `Maximum je ${MAX_SPEAKERS} řečníků.`);
   if (!scenes.includes(NAMES.barLayer)) {
-    throw new HttpError(409, `V OBS chybí scéna ${NAMES.barLayer}. Spusť nejdřív setup-obs.js.`);
+    throw new HttpError(409, `V OBS chybí scéna ${NAMES.barLayer}. Nejprve je potřeba spustit setup-obs.js.`);
   }
   const sceneName = speakerScene(id), inputName = NAMES.speakerInput(id);
   const { baseWidth: W, baseHeight: H } = await obs.call('GetVideoSettings');
@@ -225,7 +228,7 @@ async function createSpeaker() {
   try {
     let sceneItemId;
     if (inputs.some(i => i.name === inputName)) {
-      // zbyl po smazané scéně: použij znovu a vyměň heslo
+      // zdroj zbyl po smazané scéně, použije se znovu s novým heslem
       await obs.call('SetInputSettings', { inputName, inputSettings, overlay: true });
       ({ sceneItemId } = await obs.call('CreateSceneItem', { sceneName, sourceName: inputName }));
     } else {
@@ -264,6 +267,16 @@ async function deleteSpeaker(id) {
 
 app.use(express.json({ limit: '10kb' }));
 app.use(express.static(join(HERE, 'public')));
+
+// HLS segmenty a playlisty z nginx (běží na stejném PC) pro náhled „Výstup pro diváky“
+app.use('/hls', express.static(HLS_DIR, {
+  etag: false,
+  setHeaders: (res, path) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    if (path.endsWith('.m3u8')) res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    if (path.endsWith('.ts')) res.setHeader('Content-Type', 'video/mp2t');
+  },
+}));
 
 const wrap = fn => async (req, res) => {
   try {
